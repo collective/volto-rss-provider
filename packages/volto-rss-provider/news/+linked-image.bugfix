@@ -1,0 +1,1 @@
+Fixed the image URLs of items with a linked image (`preview_image_link`), and use the type of the image instead of a missing metadata field. @sneridagh

@@ -35,6 +35,13 @@ const applyConfig = (config) => {
     },
   ];
 
+  // The express middleware serves the feeds, not the router: links to a feed
+  // need a full page load.
+  config.settings.externalRoutes = [
+    ...(config.settings.externalRoutes || []),
+    { match: { path: '(.*)/rss.xml', exact: true } },
+  ];
+
   if (__SERVER__) {
     const makeMiddlewares = require('./express-middleware').default;
 
