@@ -523,6 +523,39 @@ describe('rss middleware', () => {
     expect(response.body).toContain('<![CDATA[Untitled RSS Feed]]>');
   });
 
+  it('leaves out the authors by default', async () => {
+    mockGet({ body: content() });
+    mockPost({ body: { items: [item()] } });
+
+    const response = await get('/en/newsroom/rss.xml');
+
+    expect(response.status).toBe(200);
+    expect(response.body).not.toContain('dc:creator>');
+    expect(response.body).not.toContain('editor');
+  });
+
+  it('shows the authors when the site is configured to do so', async () => {
+    config.settings.rssFeed = { showAuthors: true };
+    mockGet({ body: content() });
+    mockPost({
+      body: {
+        items: [
+          item({ listCreators: ['Jane Doe', 'John Doe'] }),
+          item({ title: 'No creators', listCreators: undefined }),
+        ],
+      },
+    });
+
+    const response = await get('/en/newsroom/rss.xml');
+    config.settings.rssFeed = undefined;
+
+    expect(response.status).toBe(200);
+    expect(response.body).toContain(
+      '<dc:creator><![CDATA[Jane Doe, John Doe]]></dc:creator>',
+    );
+    expect(response.body.match(/<dc:creator>/g)).toHaveLength(1);
+  });
+
   it('leaves out the date of a content that has no publication date', async () => {
     mockGet({ body: content({ effective: null }) });
     mockPost({ body: { items: [] } });

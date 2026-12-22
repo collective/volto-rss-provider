@@ -45,7 +45,7 @@ The following options are supported for each item in the RSS feed:
 - **description**: The description of the item, truncated to a maximum length specified by `max_description_length`.
 - **url**: The URL to the item.
 - **date**: The date the item became publicly available, derived from the `effective` field of the item.
-- **author**: The authors of the item, derived from the `listCreators` data field and set by the `Creators` option.
+- **author**: The authors of the item, derived from the `listCreators` data field and set by the `Creators` option. They are left out by default, see [Authors](#authors).
 - **categories**: The categories for the item, derived from the `Subject` data field and set by the `Tags` option.
 - **enclosure**: This field typically represents media files (like images) associated with the item. The code checks for an image in the item’s `image_field` and its associated scales in `image_scales`. If found, it generates an enclosure with the image’s URL, MIME type, and size. If the image has no `preview` scale, for example because it is smaller than that scale, the original image is used.
 
@@ -87,6 +87,19 @@ config.settings.rssFeed = {
 ```
 
 The default is `false`: without this setting nothing is added to the head.
+
+### Authors
+
+The creators of an item are the user names (login names) of its editors in most
+sites, so feeds do not show them. A site that keeps real names in the `Creators`
+field can turn them on:
+
+```js
+config.settings.rssFeed = {
+  ...config.settings.rssFeed,
+  showAuthors: true,
+};
+```
 
 ### RSS Feed Generation
 

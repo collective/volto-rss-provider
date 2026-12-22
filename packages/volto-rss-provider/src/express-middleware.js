@@ -179,8 +179,9 @@ function make_rssMiddleware() {
           url: link,
           guid: item.UID,
           date: new Date(item.effective),
-          author: item['listCreators']
-            ? item['listCreators'].map((creator) => creator).join(', ')
+          // The creators are user names in most sites, so they are opt-in.
+          author: settings.rssFeed?.showAuthors
+            ? item.listCreators?.join(', ')
             : undefined,
           categories: item.Subject ? item.Subject : [],
           enclosure: getItemImage(item),
