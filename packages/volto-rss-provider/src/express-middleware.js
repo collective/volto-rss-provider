@@ -2,41 +2,32 @@ import express from 'express';
 import superagent from 'superagent';
 import RSS from 'rss';
 import { expandToBackendURL, toPublicURL } from '@plone/volto/helpers/Url/Url';
+import { getQueryStringResults } from '@plone/volto/actions/querystringsearch/querystringsearch';
 import config from '@plone/volto/registry';
 
 import { getFeedListing } from './helpers/getFeedListing';
+import { getItemImage } from './helpers/getItemImage';
 
 /**
  * Retrieves the query data (search criteria) used by the listing block of the rss_feed content type
  * as well as the language, description, title, subjects (tags), date, max_description_length, and
  * max_title_length of the rss_feed.
  *
- * The returned query object will have the following format:
- * {
- *   query: [
- *     {
- *       i: <index>,
- *       o: <operator>,
- *       v: <value of the search criteria>
- *     }
- *   ],
- *   sort_order: 'ascending',
- *   b_size: 25,
- *   metadata_fields: '_all',
- *   b_start: 0
- * }
+ * The returned search is the request of Volto's `getQueryStringResults` action
+ * for the first page of the listing block: `{ op, path, data }`. The listing
+ * block uses the same action, so the feed has the same items as the page: the
+ * search runs in the context of the content, and `depth`, `offset`, `limit` and
+ * `sort_order` mean the same.
  *
  * @function getRssFeedData
  * @param {Object} req - The incoming Express request object.
- * @param {Object} settings - Configuration settings for the application.
- * @return {Object} An object containing the query data, language, description, and title of the rss_feed.
+ * @return {Object} An object containing the search, language, description, and title of the rss_feed.
  * @throws Will throw an error if no listing block with a query is found or if the request fails.
  */
-async function getRssFeedData(req, settings) {
+async function getRssFeedData(req) {
   try {
-    const request = superagent
-      .get(expandToBackendURL(req.path.replace(/\/rss\.xml$/, '')))
-      .accept('json');
+    const path = req.path.replace(/\/rss\.xml$/, '');
+    const request = superagent.get(expandToBackendURL(path)).accept('json');
 
     const authToken = req.universalCookies.get('auth_token');
     if (authToken) {
@@ -60,25 +51,22 @@ async function getRssFeedData(req, settings) {
     let max_description_length = json.max_description_length;
     let max_title_length = json.max_title_length;
 
-    if (queryData?.sort_order !== null) {
-      if (typeof queryData.sort_order === 'boolean') {
-        queryData.sort_order = queryData.sort_order
-          ? 'descending'
-          : 'ascending';
-      }
-    }
-
-    let query = {
-      ...queryData,
-      ...(!queryData.b_size && {
-        b_size: settings.defaultPageSize,
-      }),
-      query: queryData?.query,
-      metadata_fields: '_all',
-      b_start: 0,
-    };
+    const { request: search } = getQueryStringResults(
+      path,
+      {
+        ...queryData,
+        // Without a sort index the order is undefined: newest items first.
+        ...(!queryData.sort_on && {
+          sort_on: 'effective',
+          sort_order: 'descending',
+        }),
+        metadata_fields: '_all',
+      },
+      undefined,
+      1,
+    );
     return {
-      query,
+      search,
       language,
       description,
       title,
@@ -93,24 +81,26 @@ async function getRssFeedData(req, settings) {
 }
 
 /**
- * Fetches the listing block items based on the provided query data.
+ * Fetches the listing block items based on the provided search.
  *
- * The function sends a POST request to the @querystring-search endpoint with the query data
+ * The function sends the request to the @querystring-search endpoint of the content
  * and returns the items that match the search criteria.
  * ref: https://6.docs.plone.org/plone.restapi/docs/source/endpoints/querystringsearch.html
  *
  * @function fetchListingItems
- * @param {Object} query - The query data used for fetching items.
+ * @param {Object} search - The request: `op` (get or post), `path` and `data`.
  * @param {string} authToken - The authentication token for authorized requests.
  * @return {Array} An array of items that match the query criteria.
  * @throws Will throw an error if the request fails.
  */
-async function fetchListingItems(query, authToken) {
+async function fetchListingItems(search, authToken) {
   try {
-    const request = superagent
-      .post(expandToBackendURL('/@querystring-search'))
-      .send(query)
-      .accept('json');
+    const url = expandToBackendURL(search.path);
+    const request = (
+      search.op === 'get'
+        ? superagent.get(url)
+        : superagent.post(url).send(search.data)
+    ).accept('json');
 
     if (authToken) {
       request.set('Authorization', `Bearer ${authToken}`);
@@ -152,7 +142,7 @@ function make_rssMiddleware() {
   async function rssMiddleware(req, res, next) {
     try {
       const {
-        query,
+        search,
         language,
         description,
         title,
@@ -160,9 +150,9 @@ function make_rssMiddleware() {
         date,
         max_description_length,
         max_title_length,
-      } = await getRssFeedData(req, settings);
+      } = await getRssFeedData(req);
       const items = await fetchListingItems(
-        query,
+        search,
         req.universalCookies.get('auth_token'),
       );
       const feedOptions = {
@@ -172,7 +162,7 @@ function make_rssMiddleware() {
         site_url: settings.publicURL,
         generator: 'RSS Feed Generator',
         language: language,
-        pubDate: new Date(date),
+        pubDate: date ? new Date(date) : undefined,
       };
       if (subjects) {
         for (let i = 0; i < subjects.length; i++) {
@@ -182,38 +172,19 @@ function make_rssMiddleware() {
       const feed = new RSS(feedOptions);
 
       items.forEach((item) => {
-        let link = toPublicURL(item['getURL']);
-        let enclosure = undefined;
-        if (
-          item.image_field &&
-          item.image_scales &&
-          item.image_scales[item.image_field]
-        ) {
-          const imageData = item.image_scales[item.image_field][0];
-          const imageUrl = `${link
-            .concat('/')
-            .concat(
-              item.image_scales[item.image_field][0].scales.preview.download,
-            )}`;
-          const mimeType = item['content-type'];
-          const originalSize = imageData.size;
-          enclosure = {
-            url: imageUrl,
-            type: mimeType,
-            size: originalSize,
-          };
-        }
+        const link = toPublicURL(item['getURL']);
         feed.item({
           title: truncateText(item.title, max_title_length),
           description: truncateText(item.description, max_description_length),
           url: link,
           guid: item.UID,
           date: new Date(item.effective),
-          author: item['listCreators']
-            ? item['listCreators'].map((creator) => creator).join(', ')
+          // The creators are user names in most sites, so they are opt-in.
+          author: settings.rssFeed?.showAuthors
+            ? item.listCreators?.join(', ')
             : undefined,
           categories: item.Subject ? item.Subject : [],
-          enclosure: enclosure || undefined,
+          enclosure: getItemImage(item),
         });
       });
 

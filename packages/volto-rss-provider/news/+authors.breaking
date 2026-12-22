@@ -1,0 +1,1 @@
+Leave out the authors of the items by default, because the creators are login names in most sites. Set `config.settings.rssFeed.showAuthors` to `true` to show them. @sneridagh

@@ -4,7 +4,13 @@ import http from 'http';
 import config from '@plone/volto/registry';
 import superagent from 'superagent';
 
+import { getQueryStringResults } from '@plone/volto/actions/querystringsearch/querystringsearch';
+
 import makeMiddlewares from './express-middleware';
+
+const supportsOffset =
+  getQueryStringResults('', { query: [], offset: 1 }, undefined, 1).request.data
+    .b_start === 1;
 
 // Volto 19 runs the add-on tests with Vitest: the mocked module needs a
 // `default` export for `import superagent from 'superagent'`.
@@ -178,7 +184,7 @@ describe('rss middleware', () => {
       `${INTERNAL_API_PATH}/++api++/en/newsroom`,
     );
     expect(superagent.post.mock.calls[0][0]).toBe(
-      `${INTERNAL_API_PATH}/++api++/@querystring-search`,
+      `${INTERNAL_API_PATH}/++api++/en/newsroom/@querystring-search`,
     );
   });
 
@@ -213,6 +219,183 @@ describe('rss middleware', () => {
     expect(sent.b_size).toBe('3');
     expect(sent.metadata_fields).toBe('_all');
     expect(sent.b_start).toBe(0);
+  });
+
+  const getSearch = async (querystring) => {
+    const block = listing();
+    mockGet({
+      body: content({
+        blocks: {
+          listing: {
+            ...block,
+            querystring: { ...block.querystring, ...querystring },
+          },
+        },
+        blocks_layout: { items: ['listing'] },
+      }),
+    });
+    mockPost({ body: { items: [item()] } });
+
+    const response = await get('/en/newsroom/rss.xml');
+
+    expect(response.status).toBe(200);
+    return superagent.post.mock.results[0].value.sent;
+  };
+
+  it('reads a boolean sort order as the listing block does', async () => {
+    expect((await getSearch({ sort_order: true })).sort_order).toBe(
+      'descending',
+    );
+  });
+
+  it('sorts by newest first when the listing block has no sort index', async () => {
+    const sent = await getSearch({
+      sort_on: undefined,
+      sort_order: 'ascending',
+    });
+
+    expect(sent.sort_on).toBe('effective');
+    expect(sent.sort_order).toBe('descending');
+  });
+
+  it('keeps the sort index of the listing block', async () => {
+    const sent = await getSearch({
+      sort_on: 'sortable_title',
+      sort_order: 'ascending',
+    });
+
+    expect(sent.sort_on).toBe('sortable_title');
+    expect(sent.sort_order).toBe('ascending');
+  });
+
+  // Volto 18 does not support `offset` in the listing block
+  it.skipIf(!supportsOffset)(
+    'skips the items that the listing block skips',
+    async () => {
+      const sent = await getSearch({ offset: 2, limit: 3 });
+
+      expect(sent.b_start).toBe(2);
+      expect(sent.limit).toBe(5);
+    },
+  );
+
+  it('applies the depth of the listing block to the path', async () => {
+    const sent = await getSearch({
+      query: [
+        {
+          i: 'path',
+          o: 'plone.app.querystring.operation.string.absolutePath',
+          v: '/en/newsroom',
+        },
+      ],
+      depth: 1,
+    });
+
+    expect(sent.query[0].v).toBe('/en/newsroom::1');
+    expect(sent.depth).toBeUndefined();
+  });
+
+  it('searches with GET when the site is configured to do so', async () => {
+    config.settings.querystringSearchGet = true;
+    superagent.get
+      .mockImplementationOnce(() => superagent.makeRequest({ body: content() }))
+      .mockImplementationOnce(() =>
+        superagent.makeRequest({ body: { items: [item()] } }),
+      );
+
+    const response = await get('/en/newsroom/rss.xml');
+    config.settings.querystringSearchGet = false;
+
+    expect(response.status).toBe(200);
+    expect(response.body).toContain('<![CDATA[First item]]>');
+    expect(superagent.get.mock.calls[1][0]).toContain(
+      `${INTERNAL_API_PATH}/++api++/en/newsroom/@querystring-search?query=`,
+    );
+    expect(superagent.post).not.toHaveBeenCalled();
+  });
+
+  describe('images', () => {
+    const image = (overrides = {}) => ({
+      filename: 'photo.png',
+      'content-type': 'image/png',
+      size: 1234,
+      download: '@@images/image-1600-abc.png',
+      width: 1600,
+      height: 900,
+      scales: {
+        preview: {
+          download: '@@images/image-400-def.jpeg',
+          width: 400,
+          height: 225,
+        },
+      },
+      ...overrides,
+    });
+
+    const getEnclosure = async (overrides) => {
+      mockGet({ body: content() });
+      mockPost({
+        body: { items: [item(overrides), item({ title: 'Second item' })] },
+      });
+
+      const response = await get('/en/newsroom/rss.xml');
+
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('<![CDATA[Second item]]>');
+      return response.body.match(/<enclosure[^>]*>/)?.[0];
+    };
+
+    it('uses the preview scale', async () => {
+      const enclosure = await getEnclosure({
+        image_field: 'image',
+        image_scales: { image: [image()] },
+      });
+
+      expect(enclosure).toContain(
+        `url="${PUBLIC_URL}/en/newsroom/news/first/@@images/image-400-def.jpeg"`,
+      );
+      expect(enclosure).toContain('type="image/jpeg"');
+    });
+
+    it('uses the original when the image has no preview scale', async () => {
+      const enclosure = await getEnclosure({
+        image_field: 'image',
+        image_scales: { image: [image({ scales: {} })] },
+      });
+
+      expect(enclosure).toContain(
+        `url="${PUBLIC_URL}/en/newsroom/news/first/@@images/image-1600-abc.png"`,
+      );
+      expect(enclosure).toContain('type="image/png"');
+      expect(enclosure).toContain('length="1234"');
+    });
+
+    it('uses the path of a linked image', async () => {
+      const enclosure = await getEnclosure({
+        image_field: 'preview_image_link',
+        image_scales: {
+          preview_image_link: [image({ base_path: '/en/images/photo' })],
+        },
+      });
+
+      expect(enclosure).toContain(
+        `url="${PUBLIC_URL}/en/images/photo/@@images/image-400-def.jpeg"`,
+      );
+    });
+
+    it.each([
+      ['has no scales data', { image_field: 'image', image_scales: null }],
+      [
+        'has an empty image',
+        { image_field: 'image', image_scales: { image: [] } },
+      ],
+      [
+        'has nothing to download',
+        { image_field: 'image', image_scales: { image: [{ scales: null }] } },
+      ],
+    ])('serves the item without an image when it %s', async (_, overrides) => {
+      expect(await getEnclosure(overrides)).toBeUndefined();
+    });
   });
 
   it('answers 404 when the content has no listing block', async () => {
@@ -338,6 +521,49 @@ describe('rss middleware', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toContain('<![CDATA[Untitled RSS Feed]]>');
+  });
+
+  it('leaves out the authors by default', async () => {
+    mockGet({ body: content() });
+    mockPost({ body: { items: [item()] } });
+
+    const response = await get('/en/newsroom/rss.xml');
+
+    expect(response.status).toBe(200);
+    expect(response.body).not.toContain('dc:creator>');
+    expect(response.body).not.toContain('editor');
+  });
+
+  it('shows the authors when the site is configured to do so', async () => {
+    config.settings.rssFeed = { showAuthors: true };
+    mockGet({ body: content() });
+    mockPost({
+      body: {
+        items: [
+          item({ listCreators: ['Jane Doe', 'John Doe'] }),
+          item({ title: 'No creators', listCreators: undefined }),
+        ],
+      },
+    });
+
+    const response = await get('/en/newsroom/rss.xml');
+    config.settings.rssFeed = undefined;
+
+    expect(response.status).toBe(200);
+    expect(response.body).toContain(
+      '<dc:creator><![CDATA[Jane Doe, John Doe]]></dc:creator>',
+    );
+    expect(response.body.match(/<dc:creator>/g)).toHaveLength(1);
+  });
+
+  it('leaves out the date of a content that has no publication date', async () => {
+    mockGet({ body: content({ effective: null }) });
+    mockPost({ body: { items: [] } });
+
+    const response = await get('/en/newsroom/rss.xml');
+
+    expect(response.status).toBe(200);
+    expect(response.body).not.toContain('<pubDate>');
   });
 
   it('falls back to the app API path when there is no internal one', async () => {
