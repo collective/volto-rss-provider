@@ -1,1 +1,0 @@
-Links to a feed now load the feed instead of being handled by the router, which showed a "not found" page. @sneridagh

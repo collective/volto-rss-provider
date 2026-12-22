@@ -8,6 +8,22 @@
 
 <!-- towncrier release notes start -->
 
+## 3.0.0 (2026-12-22)
+
+
+### Breaking
+
+- Feeds now have the same items as the listing block: the search runs in the context of the content instead of the site root, so relative paths work, and `depth` and `offset` are applied. Without a sort index, the newest items come first. @sneridagh 
+- Leave out the authors of the items by default, because the creators are login names in most sites. Set `config.settings.rssFeed.showAuthors` to `true` to show them. @sneridagh 
+
+
+### Bugfix
+
+- Fixed the whole feed failing with a 500 error when an item has an image without a `preview` scale, for example because it is smaller than that scale. The original image is used instead. @sneridagh [#5](https://github.com/collective/volto-rss-provider/issues/5)
+- Fixed the image URLs of items with a linked image (`preview_image_link`), and use the type of the image instead of a missing metadata field. @sneridagh 
+- Leave out the date of the feed if the content has no publication date, instead of using 1970. @sneridagh 
+- Links to a feed now load the feed instead of being handled by the router, which showed a "not found" page. @sneridagh 
+
 ## 2.0.0 (2026-11-25)
 
 

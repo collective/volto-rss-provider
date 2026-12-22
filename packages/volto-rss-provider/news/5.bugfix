@@ -1,1 +1,0 @@
-Fixed the whole feed failing with a 500 error when an item has an image without a `preview` scale, for example because it is smaller than that scale. The original image is used instead. @sneridagh

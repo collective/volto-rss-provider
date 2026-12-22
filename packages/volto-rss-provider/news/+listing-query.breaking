@@ -1,1 +1,0 @@
-Feeds now have the same items as the listing block: the search runs in the context of the content instead of the site root, so relative paths work, and `depth` and `offset` are applied. Without a sort index, the newest items come first. @sneridagh
